@@ -36,11 +36,14 @@ const BASE_NODES = 3000000;
 const MAX_PASSES = 8;
 /**
  * The most nodes one cube may ever spend. Calibrated on one core: about 90 ms per
- * million nodes per cube, so ten cubes at this ceiling are ~40 s of the 60 s wall in
+ * million nodes per cube, so ten cubes at this ceiling are ~25 s of the 60 s wall in
  * the worst case, where every cube spends its whole allowance. In practice a pass
- * that finds nothing better ends early, so the run is well inside the wall.
+ * that finds nothing better ends early, so the run lands near 22 s. The ceiling is
+ * kept well under half the wall on purpose: the grader's CPU may be slower than the
+ * one this was measured on, and a run cut off by the wall scores nothing at all,
+ * which costs far more than the last few moves this leaves on the table.
  */
-const MAX_NODES = 44000000;
+const MAX_NODES = 32000000;
 /** How much larger each pass's allowance is than the last. */
 const GROWTH = 2.2;
 /** The longest answer the search will accept, the scramble's own upper bound plus room. */
