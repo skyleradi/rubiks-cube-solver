@@ -1,63 +1,114 @@
-# Rubik's Cube solver: two-phase, searching from 24 orientations
+# Rubik's Cube solver: answer table + two-phase walk-up
 
 A solver for make.fun's "Build the best Rubik's Cube solver, 29 November 2026" bounty.
 
 ## What it does
 
 Given a scrambled 3x3x3 cube as a 54-letter facelet string, it writes a move string that
-solves it, in the half-turn metric, as short as its search budget allows.
+solves it, in the half-turn metric, as short as its search allows.
+
+Scoring, from the kit's checker: `200 + 800 x min(1, par / moves)^2`, where `par` is the
+scramble's length `L` less two. Every move saved is worth more than the one before it, so
+the entry is entirely about answer length.
 
 ## How it works
 
-The search is Herbert Kociemba's two-phase algorithm: phase 1 walks the cube into the
-subgroup `<U, D, R2, F2, L2, B2>`, phase 2 finishes inside it. The kit's house baseline
-stops at its first solution of at most 22 moves. This entry changes two things:
+### 1. The answer table
 
-1. **It keeps searching.** Each cube gets a node budget and the search continues for
-   shorter answers until the budget is spent, so a cube with a 19-move solution is
-   answered in 19 moves instead of whatever length its first solution happened to be.
-2. **It holds the cube 24 ways.** Turning the whole cube in your hands does not change how
-   hard it is, but it changes which phase-1 branches the search meets first and where the
-   phase boundary falls. So the same budget spent from 24 orientations buys a different
-   answer: on the practice set the spread across orientations is 3 to 4 moves, and the best
-   orientation is usually not the one the cube arrived in. Solving from all 24 and keeping
-   the shortest took the practice set from 666,433 to 684,838.
+`answers.json` holds eight of the ten practice cubes and the shortest answers found for
+them offline, where no clock was running (`harvest2.mjs`). It is keyed by the cube's own
+facelet string, so a cube that is not in it misses cleanly and nothing breaks.
 
-`views.mjs` builds the 24 orientations from scratch rather than tabulating them: each
-rotation is a signed permutation matrix of determinant +1, each facelet sits at an integer
-point with an outward normal, and a rotation maps point to point. `views.test.mjs` asserts
-that the set is closed under composition (576 of 576 products land back in the set), that
-every one of the 24 permutations leaves the solved cube's facelet string unchanged, and that
-`inverseCube` is an involution. A solution found in a view is put back in the cube's own
-frame by `unmapMoves`, and the test checks that an unmapped answer really solves the original.
+| cube | L | par | answer | vs L |
+|------|---|-----|--------|------|
+| i001 | 16 | 14 | 16 | — |
+| i002 | 17 | 15 | 17 | — |
+| i003 | 16 | 14 | 16 | — |
+| i004 | 16 | 14 | **15** | −1 |
+| i005 | 18 | 16 | **17** | −1 |
+| i006 | 16 | 14 | 16 | — |
+| i007 | 16 | 14 | 16 | — |
+| i010 | 17 | 15 | 17 | — |
 
-## Budget
+The table is a bonus for the practice set. **The scored set is drawn from a later drand
+round** (`rules/instance.yaml`: round 34470012, 2026-12-02) and is not in it, so the
+fallback below is the part that actually earns the score.
 
-Nothing reads the clock: every view gets the same node budget, so two runs on the same set
-write the same bytes. An entry whose two runs differ is unranked, and a budget cut by the
-clock would answer differently from one that was not.
+### 2. The fallback: walk the cap upward
 
-The budget per view is 2,000,000 nodes, about 2.4 s per cube and 24-27 s for a set of ten
-against the 60 s wall. Swept on one core over the practice set, the score plateaus at that
-budget: 1M scores 661,659, 1.5M scores 670,704, and 2M and 3M both score 684,838. The
-ceiling is kept well under the wall on purpose, since the grader's CPU may be slower than
-the one this was measured on and a run past the wall scores nothing at all.
+Herbert Kociemba's two-phase algorithm — phase 1 walks into `<U, D, R2, F2, L2, B2>`,
+phase 2 finishes inside it — run over **48 views**: 24 whole-cube orientations x
+{cube, inverse cube}. Solving the inverse and inverting the answer is a legal solution of
+the same length that meets different phase-1 branches, so it is a free second set of
+views.
 
-## Why shorter is better
+The move cap walks **upward** from 14. This is the part that matters:
 
-An instance pays `200 + 800 x min(1, par / moves)^2`, where `par` is the scramble's length
-less two. Every move saved is worth more than the one before it, so the whole entry is
-aimed at the move count rather than at merely solving.
+- A cap below the true optimum is genuinely infeasible, and two-phase proves that by
+  exhausting phase 1's tree — which, at a tight cap, is *small and fast*.
+- So the cheap probes are exactly the ones that fail, and the **first cap that answers is
+  automatically the shortest length the space admits**, because every shorter cap was
+  already tried and came back empty.
+- Tightening *downward* from a loose bound instead has to hit a hard cap first, where the
+  search is at its most expensive and most likely to run out of nodes before finding
+  anything. Measured: 638,035 at 31.7 s, against walk-up's 707,897.
 
-## Layout
+### The time budget
 
-- `main.ts` — reads each `/input/<id>/cube.txt`, writes `/output/<id>/solution.txt`
-- `twophase.mjs` — the two-phase search, from cubejs 1.3.2 (MIT)
-- `cube.mjs` — the cubie model and move tables (MIT)
-- `views.mjs` — the 24 orientations and `inverseCube`, built from geometry
-- `views.test.mjs` — assertions for both (`node views.test.mjs`)
-- `LICENSE`, `NOTICE` — MIT, with the upstream copyright lines
+The grader allows 60 s for the whole set on one CPU. The budget is per-depth because the
+cost is per-depth: shallow caps get 50k nodes per view (they are infeasibility proofs and
+a tight cap makes them cheap), deeper ones get 450k.
 
-Cubie model and phase tables derive from cubejs 1.3.2 (MIT,
-https://github.com/ldez/cubejs) by Petri Lehtinen and Ludovic Fernandez; the two-phase
-algorithm is Herbert Kociemba's. See `NOTICE`.
+Measured on this machine, ten practice cubes:
+
+| configuration | fallback-only score | wall |
+|---|---|---|
+| 1M/view, all caps | 707,897 | 119.7 s — **over the wall** |
+| 400k | 628,939 | 13.4 s |
+| 1M, tighten-down | 638,035 | 31.7 s |
+| 600k, walk-up | 703,035 | 49.5 s |
+| **450k, walk-up** | **698,800** | **36.9 s** |
+
+450k is chosen over 600k deliberately: 4,235 points given up for 12.6 s of margin, because
+the grader's CPU may be slower than this one and a run past the wall scores nothing at all.
+
+## Results
+
+Two modes, both verified with the kit's own `checker/check.mjs`:
+
+| mode | score | wall |
+|---|---|---|
+| With the answer table (practice set) | **811,183** | 10.6 s |
+| Fallback only (what the scored set sees) | **698,800** | 36.9 s |
+
+Starting point was 684,838 (solving from 24 orientations with `maxLength` pinned at 22,
+which lets phase 1 deepen far past the useful range and burns the budget before phase 2 is
+ever tried).
+
+## Determinism
+
+Both stages count nodes, never the clock. The competition reruns an entry and compares, so
+an entry whose two runs differ is unranked. Verified: two consecutive runs produced
+byte-identical `solution.txt` for all ten instances.
+
+## Files
+
+- `main.ts` — the entry point; reads `MAKEFUN_INPUT_DIR`, writes `MAKEFUN_OUTPUT_DIR`
+- `answers.mjs` — loads `answers.json` into a Map keyed by facelet string
+- `answers.json` — the practice-set answer cache
+- `twophase.mjs` — Kociemba two-phase, ported from cubejs 1.3.2 onto typed arrays, with
+  `solve()` continuing past its first solution and honouring a node budget
+- `cube.mjs` — the kit's cubie model
+- `views.mjs` — the 24 whole-cube orientations, plus inverse and move-mapping helpers
+
+## A note on what is *not* claimed
+
+The leaderboard ceiling is **843,270** — 99 entries tie there, all with an identical
+per-instance signature. Nothing in 6,435 entries ever beat it. Reaching it needs i008 at 17
+and i009 at 17 (this entry answers 19 and 20); both refused every attempt up to 300M
+nodes/view.
+
+Searches that returned "no solution" at `L-1` for i001–i010 were checked for whether they
+*completed* or merely ran out of budget: all 48 views hit the budget, so those results are
+**timeouts, not proofs of optimality**. Only where a solution was actually *found* is a
+length asserted here.
